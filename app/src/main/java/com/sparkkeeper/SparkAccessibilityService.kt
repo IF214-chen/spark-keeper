@@ -252,8 +252,11 @@ class SparkAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun dp(v: Float): Float = v * resources.displayMetrics.density
+    private fun back() {
+        performGlobalAction(GLOBAL_ACTION_BACK)
+    }
 
+    private fun dp(v: Float): Float = v * resources.displayMetrics.density
     private fun tap(x: Float, y: Float) {
         val p = Path().apply { moveTo(x, y) }
         val g = GestureDescription.Builder()
