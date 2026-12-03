@@ -98,6 +98,20 @@ class MainActivity : Activity() {
         ll.addView(btn("保存并启用定时") { saveAndSchedule() })
         ll.addView(btn("立即试跑一次") { runNow() })
 
+        ll.addView(hint("⑦ 抓取抖音当前界面（排查用）"))
+        ll.addView(btn("抓取：先打开抖音消息列表，再回这点我") {
+            toast("8 秒后抓取，快切到抖音的消息列表页并停住")
+            handler.postDelayed({
+                val svc = SparkAccessibilityService.instance
+                if (svc == null) {
+                    toast("无障碍没开")
+                    return@postDelayed
+                }
+                val where = svc.dumpToFile("douyin_list.txt")
+                toast("已保存：$where")
+            }, 8000)
+        })
+
         ll.addView(hint("⑦ 出问题时用：抓取抖音界面结构"))
         ll.addView(btn("抓取界面（5 秒内切到抖音消息页）") {
             toast("5 秒内切到抖音的消息页，停住别动")
