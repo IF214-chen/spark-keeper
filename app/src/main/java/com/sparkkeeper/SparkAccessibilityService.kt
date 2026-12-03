@@ -57,6 +57,19 @@ class SparkAccessibilityService : AccessibilityService() {
     var lastSent: Int = 0
         private set
 
+    /** 流程卡死时的兜底：5 分钟后强制复位，避免下次点不动 */
+    private val watchdog = Runnable {
+        if (busy) {
+            Log.w(TAG, "流程超时，强制复位")
+            val cb = doneCb
+            doneCb = null
+            busy = false
+            roundFinished = true
+            progressText = "超时结束：$sent/${friends.size}"
+            cb?.invoke(sent)
+        }
+    }
+
     override fun onServiceConnected() {
         instance = this
         Log.i(TAG, "connected")
@@ -95,6 +108,8 @@ class SparkAccessibilityService : AccessibilityService() {
         roundFinished = false
         dumped = false
         progressText = "正在打开抖音…"
+        h.removeCallbacks(watchdog)
+        h.postDelayed(watchdog, 5 * 60 * 1000L)
         launchDouyin()
     }
 
@@ -319,12 +334,16 @@ class SparkAccessibilityService : AccessibilityService() {
         progressText = "已发 ${idx}/${friends.size} 条"
         Log.i(TAG, "已发送给 ${friends[idx - 1]}：$msg")
         h.postDelayed({
-            back()
-            h.postDelayed({ openFriend() }, 1600L + rnd.nextInt(1200))
+            back()                                  // ① 关掉键盘/表情面板
+            h.postDelayed({
+                back()                              // ② 退出会话回到列表
+                h.postDelayed({ openFriend() }, 1200L + rnd.nextInt(800))
+            }, 900L + rnd.nextInt(400))
         }, 1800L + rnd.nextInt(900))
     }
 
     private fun finishRound() {
+        h.removeCallbacks(watchdog)
         busy = false
         roundFinished = true
         lastSent = sent
