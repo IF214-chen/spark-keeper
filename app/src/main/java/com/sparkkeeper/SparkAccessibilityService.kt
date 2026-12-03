@@ -422,7 +422,6 @@ class SparkAccessibilityService : AccessibilityService() {
         val top = (hPx * 0.12f).toInt()
         val bottom = (hPx * 0.86f).toInt()
 
-        val loose = mutableListOf<AccessibilityNodeInfo>()
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(r)
         var guard = 0
@@ -437,13 +436,15 @@ class SparkAccessibilityService : AccessibilityService() {
             if (b.centerY() < top || b.centerY() > bottom) continue
             if (b.height() < 1) continue
 
-            val t = n.text?.toString()
-            val d = n.contentDescription?.toString()
-            if (t == name || d == name) return n                       // 完全相同 → 直接用
-            if (t != null && t.startsWith(name)) loose.add(n)          // 前缀（列表项常见：昵称+预览）
-            else if (d != null && d.contains(name)) loose.add(n)
+            val t = n.text?.toString()?.trim()
+            val d = n.contentDescription?.toString()?.trim()
+            // 抖音会话列表：昵称挂在头像的 contentDescription 上（纯名字）
+            // 在线好友条：昵称在 text 上
+            if (t == name || d == name || d == name + "的头像" || t == name + "的头像") {
+                return n
+            }
         }
-        return loose.firstOrNull()
+        return null
     }
 
     /** 找「发送」按钮，text 和 contentDescription 都找，读不到返回 null */
@@ -474,7 +475,9 @@ class SparkAccessibilityService : AccessibilityService() {
             // 顶部标题区：y 在 120~320，横向避开左侧未读按钮
             if (b.top < 120 || b.bottom > 330 || b.left < 200) continue
             val t = n.text?.toString()?.trim() ?: ""
-            if (t.isNotEmpty() && t.length <= 30) return t
+            if (t.isEmpty() || t.length > 30) continue
+            if (t in listOf("消息", "搜索", "更多", "返回", "取消", "发送", "朋友", "首页", "我")) continue
+            return t
         }
         return null
     }
