@@ -136,6 +136,14 @@ class SparkAccessibilityService : AccessibilityService() {
         h.postDelayed({
             val tab = bottomTab("消息")
             if (tab != null && clickTree(tab)) {
+                h.postDelayed({
+                    try {
+                        saveDumpToDownload(dumpScreen(), "spark_list.txt")
+                        Log.i(TAG, "消息列表结构已保存")
+                    } catch (e: Exception) {
+                        Log.w(TAG, "列表 dump 失败：$e")
+                    }
+                }, 1800L)
                 h.postDelayed({ openFriend() }, 2600L + rnd.nextInt(1200))
             } else {
                 // 底部 tab 没读到，再滑一次底部栏
@@ -214,14 +222,33 @@ class SparkAccessibilityService : AccessibilityService() {
     }
 
     private fun doSend(edit: AccessibilityNodeInfo, msg: String) {
+        // 先看输入框到底有没有内容，没有说明 SET_TEXT 没生效
+        val typed = try {
+            edit.text?.toString() ?: ""
+        } catch (e: Exception) {
+            ""
+        }
+        Log.i(TAG, "输入框内容=「$typed」")
+
+        var done = false
         val send = findSendButton()
-        if (send != null) {
-            clickTree(send)
-        } else {
-            // 兜底：点输入框右侧固定位置
+        if (send != null) done = clickTree(send)
+
+        if (!done) {
+            // 抖音：输入文字后输入框右边的第一个按钮会变成「发送」
+            val btn = rightSideButton(edit)
+            if (btn != null) {
+                val b = Rect()
+                btn.getBoundsInScreen(b)
+                Log.i(TAG, "点右侧按钮 ${btn.className} desc=${btn.contentDescription} @${b.toShortString()}")
+                done = clickTree(btn) || tapTrue(b.exactCenterX(), b.exactCenterY())
+            }
+        }
+
+        if (!done) {
             val r = Rect()
             edit.getBoundsInScreen(r)
-            tap((r.right + dp(56f)), r.exactCenterY().toFloat())
+            done = tapTrue(r.exactCenterX(), r.exactCenterY())
         }
 
         // 900ms 后检查输入框里是不是还有刚才那段文字，还在说明没发出去
@@ -250,6 +277,39 @@ class SparkAccessibilityService : AccessibilityService() {
         } catch (e: Exception) {
             Log.w(TAG, "IME_ENTER 不可用：$e")
         }
+    }
+
+    /**
+     * 抖音聊天页输入框右边依次是「语音/发送」「表情」「更多」，
+     * 输入文字后第一个按钮会变成「发送」。这里取同一行、紧挨输入框右侧的第一个按钮。
+     */
+    private fun rightSideButton(edit: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val r = Rect()
+        edit.getBoundsInScreen(r)
+        val root = root() ?: return null
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        var best: AccessibilityNodeInfo? = null
+        var bestLeft = Int.MAX_VALUE
+        var guard = 0
+        while (queue.isNotEmpty() && guard++ < 4000) {
+            val n = queue.removeFirst()
+            for (i in 0 until n.childCount) {
+                n.getChild(i)?.let { queue.add(it) }
+            }
+            if (!n.isVisibleToUser) continue
+            if (n.className != "android.widget.Button") continue
+            val b = Rect()
+            n.getBoundsInScreen(b)
+            val sameRow = b.top < r.bottom && b.bottom > r.top
+            if (!sameRow) continue
+            if (b.left < r.right - 20) continue
+            if (b.left < bestLeft) {
+                bestLeft = b.left
+                best = n
+            }
+        }
+        return best
     }
 
     private fun finishOne(msg: String) {
@@ -405,11 +465,11 @@ class SparkAccessibilityService : AccessibilityService() {
     }
 
     /** 把诊断内容写到手机的 Download 目录，用户用文件管理就能打开 */
-    private fun saveDumpToDownload(content: String): String {
+    private fun saveDumpToDownload(content: String, fileName: String = "spark_dump.txt"): String {
         return try {
             if (android.os.Build.VERSION.SDK_INT >= 29) {
                 val values = android.content.ContentValues().apply {
-                    put(android.provider.MediaStore.Downloads.DISPLAY_NAME, "spark_dump.txt")
+                    put(android.provider.MediaStore.Downloads.DISPLAY_NAME, fileName)
                     put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/plain")
                 }
                 val uri = contentResolver.insert(
@@ -425,7 +485,7 @@ class SparkAccessibilityService : AccessibilityService() {
                 }
             } else {
                 val dir = getExternalFilesDir(null)
-                val f = java.io.File(dir, "spark_dump.txt")
+                val f = java.io.File(dir, fileName)
                 f.writeText(content, Charsets.UTF_8)
                 f.absolutePath
             }
@@ -501,6 +561,19 @@ class SparkAccessibilityService : AccessibilityService() {
             .addStroke(GestureDescription.StrokeDescription(p, 0, 50))
             .build()
         dispatchGesture(g, null, null)
+    }
+
+    /** 坐标点击，返回是否派发成功 */
+    private fun tapTrue(x: Float, y: Float): Boolean {
+        return try {
+            val p = Path().apply { moveTo(x, y) }
+            val g = GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(p, 0, 50))
+                .build()
+            dispatchGesture(g, null, null)
+        } catch (e: Exception) {
+            false
+        }
     }
 
     private fun swipeUp() {
