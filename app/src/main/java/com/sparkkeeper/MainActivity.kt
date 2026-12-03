@@ -20,6 +20,8 @@ import android.widget.Toast
 
 class MainActivity : Activity() {
 
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+
     private lateinit var friendsEt: EditText
     private lateinit var textsEt: EditText
     private lateinit var timeEt: EditText
@@ -96,6 +98,22 @@ class MainActivity : Activity() {
         ll.addView(btn("保存并启用定时") { saveAndSchedule() })
         ll.addView(btn("立即试跑一次") { runNow() })
 
+        ll.addView(hint("⑦ 出问题时用：抓取抖音界面结构"))
+        ll.addView(btn("抓取界面（5 秒内切到抖音消息页）") {
+            toast("5 秒内切到抖音的消息页，停住别动")
+            handler.postDelayed({
+                val svc = SparkAccessibilityService.instance
+                if (svc == null) {
+                    toast("无障碍没开")
+                    return@postDelayed
+                }
+                val dump = svc.dumpScreen()
+                val cm = getSystemService(android.content.ClipboardManager::class.java)
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("dump", dump))
+                toast("已复制 ${dump.length} 字到剪贴板，去微信粘贴发出来")
+            }, 5000)
+        })
+
         val scroll = ScrollView(this).apply { addView(ll) }
         setContentView(scroll)
 
@@ -150,7 +168,9 @@ class MainActivity : Activity() {
         Config.save(this, friendsEt.text.toString(), textsEt.text.toString(),
             timeEt.text.toString().trim().ifBlank { "09:30" }, mode)
         if (modeRg.checkedRadioButtonId != 2) {
-            startActivity(Intent(this, ReminderActivity::class.java))
+            startActivity(
+                Intent(this, ReminderActivity::class.java).putExtra("silent", true)
+            )
             return
         }
         val svc = Intent(this, KickService::class.java)

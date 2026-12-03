@@ -90,7 +90,12 @@ class ReminderActivity : Activity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         buildUi()
-        startAlarmSound()
+        val silent = intent?.getBooleanExtra("silent", false) == true
+        if (!silent) startAlarmSound()
+        else {
+            sub.text = "正在续火花，请勿操作手机"
+            progress.text = "试跑中（不响铃）"
+        }
 
         // 监听解锁广播
         val f = IntentFilter().apply {

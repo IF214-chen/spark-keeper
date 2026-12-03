@@ -5,6 +5,7 @@ import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import android.graphics.Path
 import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -155,7 +156,7 @@ class SparkAccessibilityService : AccessibilityService() {
         }
         val name = friends[idx]
         progressText = "第 ${idx + 1}/${friends.size} 位：$name"
-        var n = textNode(name)
+        var n = findFriendNode(name)
         if (n != null) {
             clickTree(n)
             h.postDelayed({ typeAndSend() }, 2800L + rnd.nextInt(1200))
@@ -164,23 +165,22 @@ class SparkAccessibilityService : AccessibilityService() {
         // 列表里没有 → 下滑找一屏
         swipeListUp()
         h.postDelayed({
-            n = textNode(name)
+            n = findFriendNode(name)
             if (n != null) {
                 clickTree(n)
                 h.postDelayed({ typeAndSend() }, 2800L + rnd.nextInt(1000))
             } else {
                 Log.w(TAG, "跳过（找不到好友）：$name")
-                // 自动取证：第一次找不到时把当前界面结构复制到剪贴板，方便排查
+                // 自动取证：第一次找不到时把当前界面结构写到 Download/spark_dump.txt
                 if (!dumped) {
                     dumped = true
                     try {
                         val dump = dumpScreen()
-                        val cm = getSystemService(android.content.ClipboardManager::class.java)
-                        cm.setPrimaryClip(
-                            android.content.ClipData.newPlainText("spark_dump", dump)
-                        )
-                        Log.w(TAG, "界面结构已复制到剪贴板，${dump.length} 字")
+                        val where = saveDumpToDownload(dump)
+                        progressText = "没找到 $name｜诊断已存 $where"
+                        Log.w(TAG, "dump 已写入 $where（${dump.length} 字）")
                     } catch (e: Exception) {
+                        progressText = "dump 失败：$e"
                         Log.w(TAG, "dump 失败：$e")
                     }
                 }
@@ -200,29 +200,55 @@ class SparkAccessibilityService : AccessibilityService() {
             return
         }
         val msg = texts[rnd.nextInt(texts.size)]
-        val args = Bundle()
-        args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, msg)
-        edit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        // 先点一下输入框拿焦点，再写文字
+        edit.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        edit.performAction(AccessibilityNodeInfo.ACTION_CLICK)
 
         h.postDelayed({
-            val send = textNode("发送")
-            val ok = if (send != null) clickTree(send) else false
-            if (!ok) {
-                // 兜底：点输入框右侧区域（Send 是 ImageView 时无障碍读不到）
-                val r = Rect()
-                edit.getBoundsInScreen(r)
-                tap((r.right + dp(56f)), r.exactCenterY().toFloat())
+            val args = Bundle()
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, msg)
+            edit.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+
+            h.postDelayed({ doSend(edit, msg) }, 700L + rnd.nextInt(600))
+        }, 600L)
+    }
+
+    private fun doSend(edit: AccessibilityNodeInfo, msg: String) {
+        val send = findSendButton()
+        if (send != null) {
+            clickTree(send)
+        } else {
+            // 兜底：点输入框右侧固定位置
+            val r = Rect()
+            edit.getBoundsInScreen(r)
+            tap((r.right + dp(56f)), r.exactCenterY().toFloat())
+        }
+
+        // 900ms 后检查输入框里是不是还有刚才那段文字，还在说明没发出去
+        h.postDelayed({
+            val still = try {
+                findEditText()?.text?.toString() ?: ""
+            } catch (e: Exception) {
+                ""
             }
-            sent++
-            idx++
-            lastSent = sent
-            progressText = "已发 ${idx}/${friends.size} 条"
-            Log.i(TAG, "已发送给 ${friends[idx - 1]}：$msg")
-            h.postDelayed({
-                back()
-                h.postDelayed({ openFriend() }, 1600L + rnd.nextInt(1200))
-            }, 1800L + rnd.nextInt(900))
-        }, 500L + rnd.nextInt(800))
+            if (still.contains(msg) && Build.VERSION.SDK_INT >= 30) {
+                Log.w(TAG, "发送按钮无效，改用输入法发送键")
+                findEditText()?.performAction(AccessibilityNodeInfo.ACTION_IME_ENTER)
+            }
+            finishOne(msg)
+        }, 900L)
+    }
+
+    private fun finishOne(msg: String) {
+        sent++
+        idx++
+        lastSent = sent
+        progressText = "已发 ${idx}/${friends.size} 条"
+        Log.i(TAG, "已发送给 ${friends[idx - 1]}：$msg")
+        h.postDelayed({
+            back()
+            h.postDelayed({ openFriend() }, 1600L + rnd.nextInt(1200))
+        }, 1800L + rnd.nextInt(900))
     }
 
     private fun finishRound() {
@@ -255,6 +281,59 @@ class SparkAccessibilityService : AccessibilityService() {
                 val d = n.contentDescription?.toString()
                 if ((t != null && t.contains(txt)) || (d != null && d.contains(txt))) return n
             }
+            for (i in 0 until n.childCount) {
+                n.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return null
+    }
+
+    /**
+     * 在会话列表区域里精确找好友。
+     * 先要求文字完全相等，再退让到包含；并且排除顶部导航栏和底部 tab 区域，
+     * 避免命中「消息预览」里出现的同名字符。
+     */
+    private fun findFriendNode(name: String): AccessibilityNodeInfo? {
+        val r = root() ?: return null
+        val hPx = resources.displayMetrics.heightPixels
+        val top = (hPx * 0.12f).toInt()
+        val bottom = (hPx * 0.86f).toInt()
+
+        val loose = mutableListOf<AccessibilityNodeInfo>()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(r)
+        var guard = 0
+        while (queue.isNotEmpty() && guard++ < 4000) {
+            val n = queue.removeFirst()
+            for (i in 0 until n.childCount) {
+                n.getChild(i)?.let { queue.add(it) }
+            }
+            if (!n.isVisibleToUser) continue
+            val b = Rect()
+            n.getBoundsInScreen(b)
+            if (b.centerY() < top || b.centerY() > bottom) continue
+            if (b.height() < 1) continue
+
+            val t = n.text?.toString()
+            val d = n.contentDescription?.toString()
+            if (t == name || d == name) return n                       // 完全相同 → 直接用
+            if (t != null && t.startsWith(name)) loose.add(n)          // 前缀（列表项常见：昵称+预览）
+            else if (d != null && d.contains(name)) loose.add(n)
+        }
+        return loose.firstOrNull()
+    }
+
+    /** 找「发送」按钮，text 和 contentDescription 都找，读不到返回 null */
+    private fun findSendButton(): AccessibilityNodeInfo? {
+        val r = root() ?: return null
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(r)
+        var guard = 0
+        while (queue.isNotEmpty() && guard++ < 4000) {
+            val n = queue.removeFirst()
+            val t = n.text?.toString() ?: ""
+            val d = n.contentDescription?.toString() ?: ""
+            if (n.isVisibleToUser && (t.contains("发送") || d.contains("发送"))) return n
             for (i in 0 until n.childCount) {
                 n.getChild(i)?.let { queue.add(it) }
             }
@@ -310,6 +389,36 @@ class SparkAccessibilityService : AccessibilityService() {
             return true
         }
         return false
+    }
+
+    /** 把诊断内容写到手机的 Download 目录，用户用文件管理就能打开 */
+    private fun saveDumpToDownload(content: String): String {
+        return try {
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.Downloads.DISPLAY_NAME, "spark_dump.txt")
+                    put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/plain")
+                }
+                val uri = contentResolver.insert(
+                    android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values
+                )
+                if (uri != null) {
+                    contentResolver.openOutputStream(uri)?.use {
+                        it.write(content.toByteArray(Charsets.UTF_8))
+                    }
+                    "Download/spark_dump.txt"
+                } else {
+                    "插入失败"
+                }
+            } else {
+                val dir = getExternalFilesDir(null)
+                val f = java.io.File(dir, "spark_dump.txt")
+                f.writeText(content, Charsets.UTF_8)
+                f.absolutePath
+            }
+        } catch (e: Exception) {
+            "写文件失败：$e"
+        }
     }
 
     /** 调试用：把当前屏幕的节点树导出成文本，方便定位抖音的控件结构 */
