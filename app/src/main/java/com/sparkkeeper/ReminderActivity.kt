@@ -60,6 +60,7 @@ class ReminderActivity : Activity() {
     private var autoStarted = false
     private var silent = false
     private var player: MediaPlayer? = null
+    private var vibrator: Vibrator? = null
     private var cfg: Cfg? = null
 
     private val km by lazy { getSystemService(KeyguardManager::class.java) }
@@ -294,6 +295,7 @@ class ReminderActivity : Activity() {
     }
 
     private fun stopAlarmSound() {
+        stopVibrate()
         try {
             player?.stop()
         } catch (_: Exception) {
@@ -305,18 +307,29 @@ class ReminderActivity : Activity() {
         player = null
     }
 
-    private fun vibrate() {
+    /** loop=true 会一直震，直到 stopVibrate()；loop=false 只震一轮 */
+    private fun vibrate(loop: Boolean = true) {
         try {
             val v = getSystemService(Vibrator::class.java)
+            vibrator = v
             val pattern = longArrayOf(0, 500, 300, 500, 300, 800)
+            val repeat = if (loop) 0 else -1
             if (Build.VERSION.SDK_INT >= 26) {
-                v.vibrate(VibrationEffect.createWaveform(pattern, 0))
+                v.vibrate(VibrationEffect.createWaveform(pattern, repeat))
             } else {
                 @Suppress("DEPRECATION")
-                v.vibrate(pattern, 0)
+                v.vibrate(pattern, repeat)
             }
         } catch (_: Exception) {
         }
+    }
+
+    private fun stopVibrate() {
+        try {
+            vibrator?.cancel()
+        } catch (_: Exception) {
+        }
+        vibrator = null
     }
 
     private fun toggleSilent() {
@@ -390,7 +403,7 @@ class ReminderActivity : Activity() {
         }
         h.removeCallbacks(poller)
         showResultNotification(sent, total)
-        vibrate()
+        vibrate(loop = false)
         h.postDelayed({ if (!isFinishing) finish() }, 2500)
     }
 
