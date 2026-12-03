@@ -229,6 +229,22 @@ class SparkAccessibilityService : AccessibilityService() {
     }
 
     private fun typeAndSend() {
+        // 先确认进的是不是目标好友，不是就退出去，绝不发错人
+        val want = friends.getOrNull(idx) ?: ""
+        val title = chatTitle()
+        if (title != null && want.isNotEmpty()) {
+            val same = title.contains(want) || want.contains(title)
+            if (!same) {
+                Log.w(TAG, "进错会话：想要「$want」，实际「$title」，退出")
+                progressText = "跳过「$title」（不是 $want）"
+                back()
+                idx++
+                h.postDelayed({ openFriend() }, 1800L)
+                return
+            }
+            Log.i(TAG, "确认会话：$title")
+        }
+
         val edit = findEditText()
         if (edit == null) {
             Log.w(TAG, "无输入框，返回会话列表")
@@ -431,6 +447,29 @@ class SparkAccessibilityService : AccessibilityService() {
     }
 
     /** 找「发送」按钮，text 和 contentDescription 都找，读不到返回 null */
+    /** 读聊天页顶部的对方名字，读不到返回 null */
+    private fun chatTitle(): String? {
+        val r = root() ?: return null
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(r)
+        var guard = 0
+        while (queue.isNotEmpty() && guard++ < 4000) {
+            val n = queue.removeFirst()
+            for (i in 0 until n.childCount) {
+                n.getChild(i)?.let { queue.add(it) }
+            }
+            if (!n.isVisibleToUser) continue
+            if (n.className != "android.widget.TextView") continue
+            val b = Rect()
+            n.getBoundsInScreen(b)
+            // 顶部标题区：y 在 120~320，横向避开左侧未读按钮
+            if (b.top < 120 || b.bottom > 330 || b.left < 200) continue
+            val t = n.text?.toString()?.trim() ?: ""
+            if (t.isNotEmpty() && t.length <= 30) return t
+        }
+        return null
+    }
+
     private fun findSendButton(): AccessibilityNodeInfo? {
         val r = root() ?: return null
         val queue = ArrayDeque<AccessibilityNodeInfo>()
