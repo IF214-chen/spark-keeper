@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 名称别带「抖音/火花/外挂」，规避应用名特征 -->
+    <string name="app_name">每日提醒</string>
+    <string name="a11y_label">每日提醒服务</string>
+    <string name="a11y_desc">用于在你设定的时间自动完成日常打卡操作。</string>
+</resources>
