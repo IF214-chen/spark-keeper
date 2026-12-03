@@ -185,32 +185,47 @@ class SparkAccessibilityService : AccessibilityService() {
             h.postDelayed({ typeAndSend() }, 2800L + rnd.nextInt(1200))
             return
         }
-        // 列表里没有 → 下滑找一屏
-        swipeListUp()
+        // 列表里没有 → 先滚回顶部，再逐屏向下翻找（最多 5 屏）
+        swipeListDown()
         h.postDelayed({
-            n = findFriendNode(name)
-            if (n != null) {
-                clickTree(n)
-                h.postDelayed({ typeAndSend() }, 2800L + rnd.nextInt(1000))
-            } else {
-                Log.w(TAG, "跳过（找不到好友）：$name")
-                // 自动取证：第一次找不到时把当前界面结构写到 Download/spark_dump.txt
-                if (!dumped) {
-                    dumped = true
-                    try {
-                        val dump = dumpScreen()
-                        val where = saveDumpToDownload(dump)
-                        progressText = "没找到 $name｜诊断已存 $where"
-                        Log.w(TAG, "dump 已写入 $where（${dump.length} 字）")
-                    } catch (e: Exception) {
-                        progressText = "dump 失败：$e"
-                        Log.w(TAG, "dump 失败：$e")
-                    }
-                }
-                idx++
-                h.postDelayed({ openFriend() }, 1500L)
+            swipeListDown()
+            h.postDelayed({
+                swipeListDown()
+                h.postDelayed({ searchDown(name, 1) }, 500L)
+            }, 450L)
+        }, 450L)
+    }
+
+    /** 逐屏往下翻找好友，最多 5 次 */
+    private fun searchDown(name: String, attempt: Int) {
+        val found = findFriendNode(name)
+        if (found != null) {
+            clickTree(found)
+            h.postDelayed({ typeAndSend() }, 2800L + rnd.nextInt(1000))
+            return
+        }
+        if (attempt < 5) {
+            progressText = "翻找 $name（第 ${attempt + 1} 屏）"
+            swipeListUp()
+            h.postDelayed({ searchDown(name, attempt + 1) }, 1400L)
+            return
+        }
+        // 5 屏都没有，放弃这个人
+        Log.w(TAG, "跳过（找不到好友）：$name")
+        if (!dumped) {
+            dumped = true
+            try {
+                val dump = dumpScreen()
+                val where = saveDumpToDownload(dump)
+                progressText = "没找到 $name｜诊断已存 $where"
+                Log.w(TAG, "dump 已写入 $where（${dump.length} 字）")
+            } catch (e: Exception) {
+                progressText = "dump 失败：$e"
+                Log.w(TAG, "dump 失败：$e")
             }
-        }, 1600L)
+        }
+        idx++
+        h.postDelayed({ openFriend() }, 1500L)
     }
 
     private fun typeAndSend() {
@@ -605,6 +620,20 @@ class SparkAccessibilityService : AccessibilityService() {
         dispatchGesture(
             GestureDescription.Builder()
                 .addStroke(GestureDescription.StrokeDescription(p, 0, 260))
+                .build(), null, null
+        )
+    }
+
+    private fun swipeListDown() {
+        val w = resources.displayMetrics.widthPixels.toFloat()
+        val hh = resources.displayMetrics.heightPixels.toFloat()
+        val p = Path().apply {
+            moveTo(w / 2f, hh * 0.40f)
+            lineTo(w / 2f, hh * 0.75f)
+        }
+        dispatchGesture(
+            GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(p, 0, 320))
                 .build(), null, null
         )
     }
