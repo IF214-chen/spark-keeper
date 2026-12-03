@@ -403,7 +403,6 @@ class ReminderActivity : Activity() {
         }
         h.removeCallbacks(poller)
         showResultNotification(sent, total)
-        vibrate(loop = false)
         h.postDelayed({ if (!isFinishing) finish() }, 2500)
     }
 
