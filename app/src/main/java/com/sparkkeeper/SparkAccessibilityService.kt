@@ -231,12 +231,25 @@ class SparkAccessibilityService : AccessibilityService() {
             } catch (e: Exception) {
                 ""
             }
-            if (still.contains(msg) && Build.VERSION.SDK_INT >= 30) {
+            if (still.contains(msg)) {
                 Log.w(TAG, "发送按钮无效，改用输入法发送键")
-                findEditText()?.performAction(AccessibilityNodeInfo.ACTION_IME_ENTER)
+                imeEnter(findEditText())
             }
             finishOne(msg)
         }, 900L)
+    }
+
+    /** 触发输入法的「发送/回车」键（ACTION_IME_ENTER 是 API 30 才有的常量，用反射兼容） */
+    private fun imeEnter(n: AccessibilityNodeInfo?) {
+        if (n == null) return
+        try {
+            val v = AccessibilityNodeInfo::class.java
+                .getField("ACTION_IME_ENTER")
+                .getInt(null)
+            n.performAction(v)
+        } catch (e: Exception) {
+            Log.w(TAG, "IME_ENTER 不可用：$e")
+        }
     }
 
     private fun finishOne(msg: String) {
