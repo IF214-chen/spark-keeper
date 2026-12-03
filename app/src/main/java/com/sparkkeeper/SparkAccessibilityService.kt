@@ -447,6 +447,15 @@ class SparkAccessibilityService : AccessibilityService() {
     }
 
     /** 找「发送」按钮，text 和 contentDescription 都找，读不到返回 null */
+    /** 给设置页按钮用：把当前界面存到 Download，返回路径 */
+    fun dumpToFile(fileName: String): String {
+        return try {
+            saveDumpToDownload(dumpScreen(), fileName)
+        } catch (e: Exception) {
+            "失败：$e"
+        }
+    }
+
     /** 读聊天页顶部的对方名字，读不到返回 null */
     private fun chatTitle(): String? {
         val r = root() ?: return null
