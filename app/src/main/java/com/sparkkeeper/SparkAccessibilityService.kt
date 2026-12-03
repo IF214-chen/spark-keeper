@@ -434,15 +434,19 @@ class SparkAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** 调试用：把当前屏幕的节点树导出成文本，方便定位抖音的控件结构 */
+    /** 调试用：把当前所有窗口的节点树导出成文本，方便定位抖音的控件结构 */
     fun dumpScreen(): String {
-        val r = rootInActiveWindow ?: return "拿不到当前窗口（抖音不在前台？）"
         val sb = StringBuilder()
-        var count = 0
+        sb.append("SDK=").append(android.os.Build.VERSION.SDK_INT).append("\n")
+        sb.append("rootInActiveWindow pkg=").append(rootInActiveWindow?.packageName ?: "null")
+            .append("\n")
 
-        fun walk(n: AccessibilityNodeInfo?, d: Int) {
-            if (n == null || count > 4000 || sb.length > 30000) return
-            count++
+        val ws = windows
+        sb.append("窗口数=").append(ws.size).append("\n")
+
+        fun walk(n: AccessibilityNodeInfo?, d: Int, out: StringBuilder, counter: IntArray) {
+            if (n == null || counter[0] > 4000 || out.length > 60000) return
+            counter[0]++
             val cls = n.className?.toString()?.substringAfterLast('.') ?: ""
             val txt = n.text?.toString()?.replace("\n", " ") ?: ""
             val desc = n.contentDescription?.toString()?.replace("\n", " ") ?: ""
@@ -450,21 +454,38 @@ class SparkAccessibilityService : AccessibilityService() {
             if (txt.isNotEmpty() || desc.isNotEmpty() || n.isClickable || id.isNotEmpty()) {
                 val b = Rect()
                 n.getBoundsInScreen(b)
-                sb.append("  ".repeat(minOf(d, 12)))
-                sb.append(cls)
-                if (n.isClickable) sb.append("[可点]")
-                if (txt.isNotEmpty()) sb.append(" text=\"").append(txt).append("\"")
-                if (desc.isNotEmpty()) sb.append(" desc=\"").append(desc).append("\"")
-                if (id.isNotEmpty()) sb.append(" id=").append(id)
-                sb.append(" @").append(b.left).append(",").append(b.top)
+                out.append("  ".repeat(minOf(d, 10)))
+                out.append(cls)
+                if (n.isClickable) out.append("[可点]")
+                if (txt.isNotEmpty()) out.append(" text=\"").append(txt).append("\"")
+                if (desc.isNotEmpty()) out.append(" desc=\"").append(desc).append("\"")
+                if (id.isNotEmpty()) out.append(" id=").append(id)
+                out.append(" @").append(b.left).append(",").append(b.top)
                     .append("-").append(b.right).append(",").append(b.bottom)
-                sb.append("\n")
+                out.append("\n")
             }
-            for (i in 0 until n.childCount) walk(n.getChild(i), d + 1)
+            for (i in 0 until n.childCount) walk(n.getChild(i), d + 1, out, counter)
         }
 
-        walk(r, 0)
-        return if (sb.isEmpty()) "屏幕里没有可读节点（抖音可能屏蔽了无障碍）" else sb.toString()
+        for (w in ws) {
+            val r = w.root
+            val wb = Rect()
+            try {
+                w.getBoundsInScreen(wb)
+            } catch (_: Exception) {
+            }
+            sb.append("\n===== 窗口 ").append(w.id)
+                .append(" type=").append(w.type)
+                .append(" pkg=").append(r?.packageName ?: "null")
+                .append(" bounds=").append(wb.toShortString())
+                .append(" =====\n")
+            if (r == null) {
+                sb.append("（root 为空，读不到这个窗口）\n")
+            } else {
+                walk(r, 0, sb, intArrayOf(0))
+            }
+        }
+        return sb.toString()
     }
 
     /** 系统返回（无障碍服务没有现成的 back()） */
